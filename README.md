@@ -11,6 +11,7 @@ A Python application that synchronizes OBS scenes with VEX Tournament Manager au
 - **Configurable Mappings**: Define custom mappings between OBS scenes and TM display modes via YAML
 - **Multiple Usage Modes**: Run from source, as standalone executable, or via command line
 - **Real-time Updates**: Instant synchronization with minimal latency
+- **Automatic Reconnect**: Rebuilds the OBS and Tournament Manager sessions when a connection goes stale, including after a long run or a match schedule regeneration, without restarting the program
 - **Robust Error Handling**: Graceful handling of connection issues and configuration errors
 - **Free Software**: This software is a free software, you have the freedom to build your own version without the need to ask for an API key or any other permission.
 
@@ -125,6 +126,7 @@ The application supports two types of scene mappings:
 
 - When switching to a field scene in OBS, TM display changes to "INTRO" (if no match) or "IN_MATCH" (if match running)
 - When TM switches to "INTRO" or "IN_MATCH", OBS switches to the current field's scene (based on TM's current field ID)
+- Changing the field in Tournament Manager while the audience display stays on "INTRO" or "IN_MATCH" also switches OBS to that field's scene
 - Field scenes are indexed starting from 0 (Field 0 = TM Field ID 0, Field 1 = TM Field ID 1, etc.)
 
 **Other Scenes**: Direct one-to-one mappings
@@ -167,6 +169,23 @@ The application supports two types of scene mappings:
 1. **Open Tournament Manager** on the specified host
 2. **Open Match Field Set:** Go to `Match` → `Match Field Set` and open your fieldset dialog at least once
 3. **Network Access:** Ensure the VEX TM host is accessible from the sync application
+
+## Connection Recovery
+
+The program keeps one OBS WebSocket session and one Tournament Manager UI session for as long as they stay healthy. It checks both about every 3 seconds, and it also checks the result of each switch.
+
+About twice a second it also reads the **visible** Match Field Set radios and field selector directly. After a schedule regeneration the previous buttons often still exist, hidden, and the bridge keeps reporting those. The visible control is the one on the panel you are clicking. When that selection differs from the last scene sent to OBS, OBS follows it, and the bridge is pointed at the new controls. This recovery does not click Tournament Manager back to the old display.
+
+It opens fresh sessions when any of these happen:
+
+- The OBS event connection closes, or OBS stops answering (OBS was restarted, the computer slept, or the socket dropped).
+- The Tournament Manager monitor thread stops.
+- Tournament Manager rebuilds the Match Field Set window. Regenerating the match schedule often does this: the dialog stays open, but the buttons and field selector behind it are new. Clicks on the old controls then do nothing.
+- A requested audience display does not actually become the selected display.
+
+While it reconnects, the console shows `Reconnecting to OBS and VEX TM` with the reason, then `Reconnected to OBS and VEX TM`. Switching continues after that. You do not need to close and reopen the executable.
+
+If Tournament Manager or OBS is still unavailable, the program waits 5 seconds and tries again. Leave the Match Field Set dialog open. A call into Tournament Manager that never returns is abandoned after a few seconds so the process itself does not freeze.
 
 ## Command Line Options
 
@@ -225,3 +244,9 @@ The project includes GitHub Actions workflows for automated building:
 4. **"No mapping found for scene/display"**
    - Check scene names match exactly (case-sensitive)
    - Verify mappings in `settings.yml`
+
+5. **Switching stops until the program is restarted**
+
+   - Current builds reconnect on their own. Look for `Reconnecting to OBS and VEX TM` followed by `Reconnected to OBS and VEX TM`.
+   - If it keeps failing, confirm OBS and the Match Field Set dialog are still open, then check the reason printed with the reconnect message.
+   - An older executable does not do this. Rebuild or download a build that includes connection recovery.
