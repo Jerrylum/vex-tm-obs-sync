@@ -18,9 +18,11 @@ from vex_tm_bridge.base import (
 )
 
 try:
+    from .api_host import SharedBridgeAPI
     from .config import Config
 except ImportError:
     # When running as PyInstaller executable, use absolute imports
+    from vex_tm_obs_sync.api_host import SharedBridgeAPI
     from vex_tm_obs_sync.config import Config
 
 logger = logging.getLogger(__name__)
@@ -202,6 +204,14 @@ class OBSTMSync:
         self._next_panel_poll = 0.0
         # Ignore the visible panel while an OBS-driven click is landing.
         self._ignore_panel_until = 0.0
+        self._bridge_api: Optional[SharedBridgeAPI] = None
+        if config.bridge_api.enabled:
+            self._bridge_api = SharedBridgeAPI(
+                tm_host=config.vex_tm.host,
+                competition=config.vex_tm.competition,
+                bind_host=config.bridge_api.host,
+                bind_port=config.bridge_api.port,
+            )
 
         logger.info("OBSTMSync initialized")
         logger.debug(f"Field scenes: {self.field_scenes}")
@@ -793,6 +803,33 @@ class OBSTMSync:
                 "VEX TM bridge did not stop; leaving its monitor thread behind"
             )
 
+    def _publish_bridge_engine(
+        self, engine: Optional[BridgeEngine], generation: int
+    ) -> None:
+        """Point the shared API at this session, unless a newer one replaced it."""
+        api = self._bridge_api
+        if api is None:
+            return
+        try:
+            with self._sync_lock:
+                if (
+                    generation != self._connection_generation
+                    or self.bridge_engine is not engine
+                ):
+                    return
+            api.use_engine(engine)
+            with self._sync_lock:
+                stale = (
+                    generation != self._connection_generation
+                    or self.bridge_engine is not engine
+                )
+            if stale and api.serves(engine):
+                api.use_engine(None)
+        except Exception as error:
+            logger.warning(
+                f"Bridge API did not follow the Tournament Manager session: {error}"
+            )
+
     def _start_reconnect(self, reason: str) -> None:
         """Detach the current sessions and build new ones on a background thread."""
         if reason == "startup":
@@ -822,6 +859,7 @@ class OBSTMSync:
         # left behind instead of freezing the reconnect.
         self._release_engine(engine, fieldset, force_abandon=False)
         self._close_obs_async(obs_client, event_client)
+        self._publish_bridge_engine(None, generation)
 
         def attempt() -> None:
             new_obs: Optional[ReqClient] = None
@@ -852,6 +890,8 @@ class OBSTMSync:
                 if superseded:
                     self._release_engine(new_engine, new_fieldset, force_abandon=False)
                     self._close_obs_async(new_obs, new_events)
+                else:
+                    self._publish_bridge_engine(new_engine, generation)
             except Exception as error:
                 logger.error(f"Failed to connect: {error}")
                 self._release_engine(new_engine, new_fieldset, force_abandon=False)
@@ -948,14 +988,20 @@ class OBSTMSync:
             self.obs_client = None
             self.obs_event_client = None
 
+        generation = self._connection_generation
+        self._publish_bridge_engine(None, generation)
         self._release_engine(engine, fieldset, force_abandon=True)
         self._close_obs_async(obs_client, event_client)
+        if self._bridge_api is not None:
+            self._bridge_api.stop()
         logger.info("Disconnected from OBS and VEX TM")
 
     def run(self) -> None:
         """Run the synchronization application."""
         logger.info("Starting VEX TM OBS Sync...")
         self.running = True
+        if self._bridge_api is not None:
+            self._bridge_api.start()
 
         try:
             while self.running:

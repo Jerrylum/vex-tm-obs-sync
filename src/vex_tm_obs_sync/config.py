@@ -3,7 +3,7 @@ Configuration management for VEX Tournament Manager OBS Sync.
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
@@ -32,6 +32,15 @@ class VEXTMConfig:
 
 
 @dataclass
+class BridgeAPIConfig:
+    """HTTP API shared from the vex-tm-bridge server in this process."""
+
+    enabled: bool = True
+    host: str = "0.0.0.0"
+    port: int = 8000
+
+
+@dataclass
 class FieldSceneMapping:
     """Mapping for field-specific OBS scenes."""
 
@@ -56,6 +65,7 @@ class Config:
     other_scene_mappings: List[OtherSceneMapping]
     sync_tm_to_obs: bool = True
     sync_obs_to_tm: bool = True
+    bridge_api: BridgeAPIConfig = field(default_factory=BridgeAPIConfig)
 
 
 def load_config(config_path: Path) -> Config:
@@ -128,6 +138,13 @@ def load_config(config_path: Path) -> Config:
     sync_tm_to_obs = data.get("sync_tm_to_obs", True)
     sync_obs_to_tm = data.get("sync_obs_to_tm", True)
 
+    api_data = data.get("bridge_api") or {}
+    bridge_api = BridgeAPIConfig(
+        enabled=api_data.get("enabled", True),
+        host=api_data.get("host", "0.0.0.0"),
+        port=api_data.get("port", 8000),
+    )
+
     return Config(
         obs=obs_config,
         vex_tm=vex_tm_config,
@@ -135,6 +152,7 @@ def load_config(config_path: Path) -> Config:
         other_scene_mappings=other_scene_mappings,
         sync_tm_to_obs=sync_tm_to_obs,
         sync_obs_to_tm=sync_obs_to_tm,
+        bridge_api=bridge_api,
     )
 
 
@@ -217,5 +235,13 @@ def validate_config(config: Config) -> None:
     # Validate sync options
     if not config.sync_tm_to_obs and not config.sync_obs_to_tm:
         raise ValueError("At least one sync direction must be enabled")
+
+    if config.bridge_api.enabled:
+        if not config.bridge_api.host:
+            raise ValueError("Bridge API host must be specified")
+        if not isinstance(config.bridge_api.port, int) or not (
+            1 <= config.bridge_api.port <= 65535
+        ):
+            raise ValueError("Bridge API port must be between 1 and 65535")
 
     logger.debug("Configuration validation successful")

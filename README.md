@@ -12,6 +12,7 @@ A Python application that synchronizes OBS scenes with VEX Tournament Manager au
 - **Multiple Usage Modes**: Run from source, as standalone executable, or via command line
 - **Real-time Updates**: Instant synchronization with minimal latency
 - **Automatic Reconnect**: Rebuilds the OBS and Tournament Manager sessions when a connection goes stale, including after a long run or a match schedule regeneration, without restarting the program
+- **Shared Bridge API**: Serves the vex-tm-bridge HTTP API from this process, on the same Tournament Manager session, so another program can read live status
 - **Robust Error Handling**: Graceful handling of connection issues and configuration errors
 - **Free Software**: This software is a free software, you have the freedom to build your own version without the need to ask for an API key or any other permission.
 
@@ -116,6 +117,12 @@ other_scene_mappings:
 # Sync direction settings
 sync_tm_to_obs: true # Sync TM changes to OBS
 sync_obs_to_tm: true # Sync OBS changes to TM
+
+# Shared vex-tm-bridge HTTP API
+bridge_api:
+  enabled: true # Set false to keep the API off
+  host: "0.0.0.0" # Listen on every interface
+  port: 8000 # Same default as `python -m vex_tm_bridge`
 ```
 
 ### Field-Based Scene Management
@@ -186,6 +193,49 @@ It opens fresh sessions when any of these happen:
 While it reconnects, the console shows `Reconnecting to OBS and VEX TM` with the reason, then `Reconnected to OBS and VEX TM`. Switching continues after that. You do not need to close and reopen the executable.
 
 If Tournament Manager or OBS is still unavailable, the program waits 5 seconds and tries again. Leave the Match Field Set dialog open. A call into Tournament Manager that never returns is abandoned after a few seconds so the process itself does not freeze.
+
+## Shared Bridge API
+
+While this program is running it serves the [vex-tm-bridge](https://github.com/Jerrylum/vex-tm-bridge) HTTP API on `bridge_api.host` and `bridge_api.port` (by default `0.0.0.0:8000`). The server uses the same Tournament Manager session as the OBS sync. Another program should call this API instead of starting `python -m vex_tm_bridge` on its own, which would open a second UI-automation session against the same Match Field Set window.
+
+Interactive docs are at `http://127.0.0.1:8000/docs` on this computer. From another computer, use this computer's LAN address and the same port. Windows may ask to allow the program through the firewall the first time it listens.
+
+Live fieldset status for the configured Match Field Set:
+
+```http
+GET http://127.0.0.1:8000/api/fieldset/Match%20Field%20Set%20%231
+```
+
+```json
+{
+  "audience_display": "LOGO",
+  "match_timer_content": "0:00",
+  "match_time": 0,
+  "prestart_time": 0,
+  "match_state": "DISABLED",
+  "current_field_id": 0,
+  "match_on_field": null,
+  "saved_match_results": null,
+  "autonomous_bonus": "NONE",
+  "play_sounds": true,
+  "show_results_automatically": true,
+  "active_match": "NO ACTIVE MATCH"
+}
+```
+
+Replace the fieldset title in the path with the `fieldset_title` from `settings.yml`. A title with spaces or `#` must be URL-encoded.
+
+To follow changes as they happen, open the server-sent events stream:
+
+```http
+GET http://127.0.0.1:8000/api/fieldset/Match%20Field%20Set%20%231/events
+```
+
+Each `overview` event has the same JSON object. The stream sends `keepalive` when nothing has changed.
+
+The same routes as the standalone bridge server are available, including teams, matches, rankings, and the fieldset actions. Those action routes change Tournament Manager, just as they do when the bridge server runs by itself. While this program is reconnecting, fieldset routes respond with an error until the new session is ready. `GET /health` stays available the whole time.
+
+Set `bridge_api.enabled` to `false` to leave the port closed.
 
 ## Command Line Options
 

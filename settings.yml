@@ -49,6 +49,13 @@ other_scene_mappings:
 sync_tm_to_obs: true    # Sync VEX TM audience display changes to OBS scenes
 sync_obs_to_tm: true    # Sync OBS scene changes to VEX TM audience display
 
+# Shared vex-tm-bridge HTTP API. This process serves it on the same bridge
+# session it uses for OBS sync, so another program can read live TM status.
+bridge_api:
+  enabled: true          # Set false to keep the API off
+  host: "0.0.0.0"        # Listen on every interface so another machine can connect
+  port: 8000             # Same default port as `python -m vex_tm_bridge`
+
 # Notes:
 # - The "Match Field Set #1" dialog must be opened in VEX TM at least once
 # - OBS WebSocket server must be enabled in OBS (Tools > WebSocket Server Settings)
@@ -59,3 +66,5 @@ sync_obs_to_tm: true    # Sync OBS scene changes to VEX TM audience display
 # - OBS scene names must match exactly (case-sensitive)
 # - Field scenes are indexed starting from 0 (Field 0 = TM Field ID 0)
 # - Both sync directions can be enabled simultaneously
+# - bridge_api serves the vex-tm-bridge HTTP API from this process (default port 8000)
+# - Another program should use that API instead of starting its own bridge server
