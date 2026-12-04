@@ -610,7 +610,7 @@ dependencies = [
 
 [[package]]
 name = "vex-tm-obs-sync"
-version = "0.2.0b1"
+version = "0.2.0b2"
 source = { editable = "." }
 dependencies = [
     { name = "obsws-python" },
