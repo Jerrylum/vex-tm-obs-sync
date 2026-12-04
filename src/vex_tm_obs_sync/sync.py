@@ -59,6 +59,7 @@ _FIELD_DISPLAYS = {
 # Win32 messages. SendMessageTimeout returns (succeeded, message_result).
 _BM_GETCHECK = 0x00F0
 _BST_CHECKED = 1
+_CB_GETCOUNT = 0x0146
 _CB_GETCURSEL = 0x0147
 _CB_ERR = 0xFFFFFFFF
 _SMTO_ABORTIFHUNG = 0x0002
@@ -88,6 +89,21 @@ def _message_result(hwnd: int, message: int) -> Optional[int]:
     return int(result[1])
 
 
+def _selected_combo_index(hwnd: int) -> Optional[int]:
+    """Return the selected row, or None when the combo has no selection.
+
+    An empty combo, such as Display Options with no items, answers the
+    selection query with CB_ERR. That is not a field id.
+    """
+    count = _message_result(hwnd, _CB_GETCOUNT)
+    index = _message_result(hwnd, _CB_GETCURSEL)
+    if count is None or index is None or count <= 0:
+        return None
+    if 0 <= index < count:
+        return index
+    return None
+
+
 def read_visible_fieldset_panel(
     title: str, competition: Any
 ) -> Optional[VisibleFieldsetPanel]:
@@ -110,7 +126,9 @@ def read_visible_fieldset_panel(
         if display.available_for(competition)
     }
     visible_buttons: Dict[str, List[int]] = {ui_name: [] for ui_name in displays}
-    visible_combos: List[int] = []
+    # Child order. The field selector is the combo after the Field button.
+    # A later combo belongs to Display Options and has no items.
+    ordered_controls: List[Tuple[str, int]] = []
 
     def visit(hwnd: int, _: Any) -> bool:
         try:
@@ -119,10 +137,12 @@ def read_visible_fieldset_panel(
                 return True
             if class_name == "Button":
                 text = win32gui.GetWindowText(hwnd).replace("&", "")
+                if text == "Field":
+                    ordered_controls.append(("field", hwnd))
                 if text in visible_buttons:
                     visible_buttons[text].append(hwnd)
             elif class_name == "ComboBox":
-                visible_combos.append(hwnd)
+                ordered_controls.append(("combo", hwnd))
         except Exception:
             return True
         return True
@@ -149,12 +169,21 @@ def read_visible_fieldset_panel(
     if checked is None:
         return None
 
-    combo_hwnd = visible_combos[-1] if visible_combos else None
-    field_id: Optional[int] = None
-    if combo_hwnd is not None:
-        index = _message_result(combo_hwnd, _CB_GETCURSEL)
-        if index is not None and 0 <= index < _CB_ERR:
-            field_id = index
+    combo_hwnd: Optional[int] = None
+    after_field_button = False
+    for kind, hwnd in ordered_controls:
+        if kind == "field":
+            after_field_button = True
+            continue
+        if kind == "combo" and after_field_button:
+            combo_hwnd = hwnd
+            break
+    if combo_hwnd is None:
+        for kind, hwnd in ordered_controls:
+            if kind == "combo" and _selected_combo_index(hwnd) is not None:
+                combo_hwnd = hwnd
+                break
+    field_id = _selected_combo_index(combo_hwnd) if combo_hwnd is not None else None
 
     return VisibleFieldsetPanel(checked.name, field_id, button_hwnds, combo_hwnd)
 
